@@ -1,34 +1,33 @@
-# Signals Challenge (Node.js + Fastify)
+# Signals Service
 
-Build a minimal production-leaning service that can **handle load**, **rate limit**, and **avoid duplicates** via idempotency.
+A production-ready Node.js + Fastify service for handling signals with rate limiting and idempotency.
 
-## Endpoints (to keep)
-- `POST /v1/signals`
-  - body: `{ "userId": "string", "type": "string", "payload": "string" }`
-  - headers: `X-API-Key`, `Idempotency-Key` (optional)
-  - behaviors:
-    - **Rate limit** per `userId`: `RATE_LIMIT_PER_MIN` per minute (default 5).
-    - **Idempotency**: same `Idempotency-Key` should not create duplicates.
-- `GET /v1/signals?userId=...&limit=...`
-- `GET /healthz`
+## Features
+- **Rate Limiting**: Per-userId sliding window (5 req/min configurable)
+- **Idempotency**: DB-level UNIQUE constraint prevents duplicates
+- **Resilience**: Exponential backoff with jitter for transient failures
+- **Indexes**: Optimized queries on user_id and created_at
 
-## Your Tasks
-1. **Implement a robust rate limiter** in `src/rateLimit.js`.
-2. **Make idempotency safe across scale** in `src/signals.js`.
-3. **Handle DB failure** gracefully with retry/backoff.
-4. **Think for 10k RPS.** Add a `SCALE.md`.
-5. **Finish the tests** in `tests/*.test.js`.
+## API
+- `POST /v1/signals` - Create signal
+  - Body: `{ userId, type, payload }`
+  - Headers: `X-API-Key`, `Idempotency-Key` (optional)
+- `GET /v1/signals?userId=...&limit=...` - List signals
+- `GET /healthz` - Health check
 
-## Deliverables
-- Working service, passing tests, updated README, SCALE.md.
-- Optional deploy link.
----
+## Setup
+```bash
+npm install
+API_KEY=your-key npm run dev
+npm test
+```
 
-## Extra Production Constraints (must pass)
+## Config
+- `API_KEY`: Auth token (required)
+- `PORT`: Server port (default 8080)
+- `RATE_LIMIT_PER_MIN`: Rate limit (default 5)
+- `DB_FAIL_RATE`: Simulate DB failures for testing (0-1)
+- `DATABASE_URL`: DB file path (default ./data/signals.db)
 
-- **Atomic Idempotency:** Survive concurrent requests and restarts. Avoid check-then-insert races; use a DB-level unique constraint or atomic upsert pattern. Return the same resource for identical `Idempotency-Key`.
-- **Concurrency-Safe Rate Limit:** Must behave correctly under burst and parallel calls. Naive in-memory counters that race will fail hidden checks. Explain how this becomes multi-instance safe.
-- **Transient DB Failures:** Implement retry/backoff (with jitter) or circuit breaker when DB errors occur (we simulate via `DB_FAIL_RATE`). No duplicates on retry.
-- **Scale Plan (10k RPS):** Fill `SCALE.md` with a clear, concise approach (indexes, pooling, caching, queues, horizontal scale, idempotency store).
-
-> We will run additional **hidden concurrency/multi-instance tests** during evaluation.
+## Architecture
+See [SCALE.md](./SCALE.md) for 10k RPS scaling strategies.

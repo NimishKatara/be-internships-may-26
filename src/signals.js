@@ -1,6 +1,30 @@
 import { insertSignal, getByIdemKey, listSignals } from './db.js';
 import { checkAndConsume } from './rateLimit.js';
 
+async function retry(fn, retries = 3) {
+  let lastErr;
+
+  for (let i = 0; i < retries; i++) {
+    try {
+      return fn();
+    } catch (err) {
+      lastErr = err;
+
+      if (i === retries - 1) {
+        throw err;
+      }
+
+      const delay =
+        (100 * Math.pow(2, i)) +
+        Math.floor(Math.random() * 50);
+
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+
+  throw lastErr;
+}
+
 function nowMs(){ return Date.now(); }
 
 export async function postSignal(req, reply) {
@@ -14,17 +38,53 @@ export async function postSignal(req, reply) {
   if (!ok) return reply.code(429).send({ error: 'rate_limited', remaining, resetMs });
 
   if (idem) {
-    const existing = getByIdemKey(idem);
-    if (existing) return existing;
+    try {
+      const existing = await retry(() => getByIdemKey(idem));
+
+      if (existing) {
+        return reply.code(200).send(existing);
+      }
+    } catch (e) {
+      req.log.error({ err: e, ctx: 'getByIdemKey' });
+    }
   }
 
   try {
     const t = nowMs();
-    const info = insertSignal(userId, type, payload, idem, t);
-    return { id: info.lastInsertRowid, userId, type, payload: String(payload), idempotencyKey: idem, createdAt: t };
-  } catch (e) {
-    req.log.error({ err: e, ctx: 'insertSignal' });
-    return reply.code(503).send({ error: 'db_unavailable' });
+
+    try {
+      const info = await retry(() =>
+        insertSignal(userId, type, payload, idem, t)
+      );
+
+      return reply.code(201).send({
+        id: info.lastInsertRowid,
+        userId,
+        type,
+        payload: String(payload),
+        idempotencyKey: idem,
+        createdAt: t
+      });
+    } catch (err) {
+      if (
+        idem &&
+        (
+          err.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+          String(err.message).includes('UNIQUE')
+        )
+      ) {
+        const existing = await retry(() => getByIdemKey(idem));
+
+        if (existing) {
+          return reply.code(200).send(existing);
+        }
+      }
+
+      throw err;
+    }
+  } catch (err) {
+    req.log.error({ err, ctx: 'postSignal' });
+    return reply.code(503).send({ error: 'internal_error' });
   }
 }
 
